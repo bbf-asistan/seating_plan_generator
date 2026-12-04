@@ -36,14 +36,33 @@ export function totalCapacity(selectedRooms, rooms, customCapacities) {
   }, 0);
 }
 
+function orderStudents(students, mode, rng) {
+  const indices = students.map((_, i) => i);
+  if (mode === 'id_asc') {
+    return indices.sort((a, b) =>
+      students[a].id.localeCompare(students[b].id, undefined, { numeric: true }),
+    );
+  }
+  const shuffled = shuffle(indices, rng);
+  if (mode === 'avg_asc' || mode === 'avg_desc') {
+    const dir = mode === 'avg_asc' ? 1 : -1;
+    return shuffled.sort((a, b) => {
+      const av = students[a].average ?? -Infinity;
+      const bv = students[b].average ?? -Infinity;
+      return (av - bv) * dir;
+    });
+  }
+  return shuffled;
+}
+
 // Returns {plan, usedSeed}. plan: {roomId: [{seat, cell, studentIdx|null}]}
 // — one entry per physical seat of the room, in seat-number (fill) order.
 // studentIdx indexes into the students array so inline edits stay linked.
-export function assign(students, selectedRooms, rooms, customCapacities, seed) {
+export function assign(students, selectedRooms, rooms, customCapacities, seed, mode = 'random') {
   const usedSeed = seed === '' || seed == null ? randomSeed() : Number(seed) >>> 0;
   const rng = mulberry32(usedSeed);
 
-  const order = shuffle(students.map((_, i) => i), rng);
+  const order = orderStudents(students, mode, rng);
 
   const capacity = totalCapacity(selectedRooms, rooms, customCapacities);
   if (students.length > capacity) {
@@ -58,13 +77,32 @@ export function assign(students, selectedRooms, rooms, customCapacities, seed) {
   for (const roomId of selectedRooms) {
     const room = rooms[roomId];
     const cap = Math.min(customCapacities[roomId] ?? room.capacity, room.capacity);
-    let filled = 0;
-    plan[roomId] = room.seats.map((s) => {
-      const take = next < order.length && filled < cap;
-      const entry = { seat: s.n, cell: s.cell, studentIdx: take ? order[next] : null };
-      if (take) { next++; filled++; }
-      return entry;
-    });
+    const takeCount = Math.min(cap, order.length - next, room.seats.length);
+    const assigned = new Array(room.seats.length).fill(null);
+
+    if (mode === 'random') {
+      for (let i = 0; i < takeCount; i++) {
+        assigned[i] = order[next++];
+      }
+    } else {
+      const colOrder = {};
+      room.columns.forEach((c, idx) => { colOrder[c.letter] = idx; });
+      const activeSeatIndices = Array.from({ length: takeCount }, (_, i) => i);
+      activeSeatIndices.sort((ia, ib) => {
+        const sa = room.seats[ia];
+        const sb = room.seats[ib];
+        return (sa.band - sb.band) || ((colOrder[sa.col] ?? 0) - (colOrder[sb.col] ?? 0));
+      });
+      for (const idx of activeSeatIndices) {
+        assigned[idx] = order[next++];
+      }
+    }
+
+    plan[roomId] = room.seats.map((s, i) => ({
+      seat: s.n,
+      cell: s.cell,
+      studentIdx: assigned[i],
+    }));
   }
   return { plan, usedSeed };
 }

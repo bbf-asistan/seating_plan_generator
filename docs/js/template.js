@@ -13,7 +13,7 @@
 // Pure module: no DOM, no i18n. Warnings come back as {key, params} for the
 // caller to translate.
 
-import { DEFAULT_CELL_FIELDS, DEFAULT_CELL_ORDER, CELL_KEYS } from './store.js';
+import { DEFAULT_CELL_FIELDS, DEFAULT_CELL_ORDER, CELL_KEYS, SEATING_MODES } from './store.js';
 import { formatLongName } from './parse.js';
 
 export const TEMPLATE_TYPE = 'seating-plan-template';
@@ -76,6 +76,7 @@ export function extractSettings(state) {
     useCustomCapacities: state.useCustomCapacities,
     customCapacities: { ...state.customCapacities },
     seed: state.seed,
+    seatingMode: state.seatingMode,
     cellFields: { ...state.cellFields },
     cellOrder: state.cellOrder.slice(),
   };
@@ -463,6 +464,7 @@ function normalizeSettings(src, rooms) {
   settings.useCustomCapacities = !!src.useCustomCapacities;
 
   settings.seed = digitsOnly(src.seed);
+  settings.seatingMode = SEATING_MODES.includes(src.seatingMode) ? src.seatingMode : 'random';
 
   const rawFields = src.cellFields && typeof src.cellFields === 'object' ? src.cellFields : {};
   const cellFields = { id: !!rawFields.id, name: !!rawFields.name, seat: !!rawFields.seat };

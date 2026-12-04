@@ -519,6 +519,18 @@ button:focus-visible, .lang-pill:focus-visible, select:focus-visible { outline: 
   border-radius: var(--r-sm);
   font-size: 0.85rem;
 }
+.student-list.has-avg .st-row {
+  grid-template-columns: 2.4em minmax(6em, 9em) 1fr auto;
+}
+.st-avg {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--ink-2);
+  background: var(--surface-2);
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  font-variant-numeric: tabular-nums;
+}
 .st-row:nth-child(odd) { background: var(--surface); }
 .st-n { color: #a3ada6; font-size: 0.75rem; text-align: right; font-variant-numeric: tabular-nums; }
 .st-id { font-family: var(--mono); font-size: 0.8rem; color: var(--ink-2); }
@@ -726,6 +738,29 @@ button:focus-visible, .lang-pill:focus-visible, select:focus-visible { outline: 
   font-weight: 700;
 }
 .fo:empty { display: none; }
+
+.mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  padding: 3px 3px 3px 12px;
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+.mode-pill select {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
 
 .seed-pill {
   display: inline-flex;
