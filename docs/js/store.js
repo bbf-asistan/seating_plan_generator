@@ -6,18 +6,20 @@ export const DEFAULT_CELL_FIELDS = { id: true, name: true, seat: false };
 // moves it to the end, so the lines appear in the order they were ticked.
 export const DEFAULT_CELL_ORDER = ['id', 'name', 'seat'];
 export const CELL_KEYS = ['id', 'name', 'seat'];
+export const SEATING_MODES = ['random', 'avg_asc', 'avg_desc', 'id_asc'];
 
 const state = {
   lang: localStorage.getItem('sp-lang') || 'tr',
   examName: '',
   seed: '',
   usedSeed: null,              // seed actually used for the last generation
+  seatingMode: 'random',       // 'random' | 'avg_asc' | 'avg_desc' | 'id_asc'
   selectedRooms: [],           // order matters: fill order
   customCapacities: {},        // roomId -> capacity (only when custom enabled)
   useCustomCapacities: false,
   cellFields: { ...DEFAULT_CELL_FIELDS },
   cellOrder: [...DEFAULT_CELL_ORDER],
-  students: [],                // [{id, name, rawName}]
+  students: [],                // [{id, name, rawName, average}]
   plan: null,                  // {roomId: [{seat, cell, studentIdx|null}]}
   planEdited: false,           // true once a seat was swapped, edited or cleared by hand
   activeRoom: null,
