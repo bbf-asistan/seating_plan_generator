@@ -3,7 +3,7 @@
 // another (works on touch screens and across rooms), drag and drop (mouse),
 // and the seat editor (double-click or the selection bar).
 
-import { getState, set, update, setCellField, activeCellOrder, effectiveCaps, CELL_KEYS } from './store.js';
+import { getState, set, update, setCellField, activeCellOrder, effectiveCaps, effectiveMode, hasAverages, CELL_KEYS } from './store.js';
 import { assign } from './algorithm.js';
 import { t, esc } from './i18n.js';
 import { renderGrid, renderRoomTabs } from './grid.js';
@@ -101,7 +101,7 @@ export function initPlan(cls) {
 // Generates a plan from the current settings. `seedValue` '' means random.
 export function generatePlan(seedValue, patch = {}) {
   const s = getState();
-  const mode = patch.seatingMode ?? s.seatingMode ?? 'random';
+  const mode = effectiveMode({ ...s, ...patch });
   const { plan, usedSeed } = assign(s.students, s.selectedRooms, classrooms.rooms, effectiveCaps(s), seedValue, mode);
   const activeRoom = s.selectedRooms.includes(s.activeRoom) ? s.activeRoom : s.selectedRooms[0];
   selected = null;
@@ -126,9 +126,9 @@ async function confirmLoseEdits() {
 async function onModeChange(select) {
   const s = getState();
   const mode = select.value;
-  if (mode === s.seatingMode) return;
+  if (mode === effectiveMode(s)) return;
   if (!(await confirmLoseEdits())) {
-    select.value = s.seatingMode;
+    select.value = effectiveMode(s);
     return;
   }
   generatePlan(s.seed, { seatingMode: mode });
@@ -241,14 +241,11 @@ export function renderPlan(s) {
     chip.querySelector('.fo').textContent = pos === -1 ? '' : String(pos + 1);
   }
 
-  const hasAvg = s.students.some((st) => st.average != null);
   const modeSelect = document.getElementById('seating-mode');
-  if (modeSelect) {
-    modeSelect.querySelectorAll('option[value^="avg_"]').forEach((opt) => {
-      opt.disabled = !hasAvg;
-    });
-    modeSelect.value = (!hasAvg && s.seatingMode.startsWith('avg_')) ? 'random' : s.seatingMode;
-  }
+  modeSelect.querySelectorAll('option[value^="avg_"]').forEach((opt) => {
+    opt.disabled = !hasAverages(s);
+  });
+  modeSelect.value = effectiveMode(s);
 
   const seed = document.getElementById('seed');
   if (document.activeElement !== seed) seed.value = s.seed;

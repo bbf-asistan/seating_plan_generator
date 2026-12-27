@@ -59,6 +59,10 @@ const FLAG_FIELD_NAME = 4;
 const FLAG_FIELD_SEAT = 8;
 const FLAG_SEED = 16;
 const FLAG_STUDENTS = 32;
+// The top two flag bits hold the seating mode's index in SEATING_MODES. They
+// were always 0 before, which is 'random', so old codes read the same and
+// random-mode codes stay exactly what they were.
+const MODE_SHIFT = 6;
 
 const NAME_ESCAPE = 0x80; // set on a room byte: an inline UTF-8 name follows
 
@@ -84,6 +88,7 @@ export function extractSettings(state) {
 
 // `students` is optional; when given, the file lists them as {id, name} with
 // the full name as it was read (the seat cell shortens long names itself).
+// Averages are grades, so they are never put in a template or code.
 export function buildTemplate(settings, classroomsVersion, students = null) {
   const template = {
     type: TEMPLATE_TYPE,
@@ -207,7 +212,8 @@ function settingsBytes(settings, withStudents) {
     | (fields.name ? FLAG_FIELD_NAME : 0)
     | (fields.seat ? FLAG_FIELD_SEAT : 0)
     | (seed ? FLAG_SEED : 0)
-    | (withStudents ? FLAG_STUDENTS : 0),
+    | (withStudents ? FLAG_STUDENTS : 0)
+    | (Math.max(0, SEATING_MODES.indexOf(settings.seatingMode)) << MODE_SHIFT),
   );
   out.push(orderIndex(order));
 
@@ -403,6 +409,7 @@ export async function decodeSettings(code, rooms) {
     useCustomCapacities,
     customCapacities,
     seed,
+    seatingMode: SEATING_MODES[flags >> MODE_SHIFT],
     cellFields: {
       id: !!(flags & FLAG_FIELD_ID),
       name: !!(flags & FLAG_FIELD_NAME),

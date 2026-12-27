@@ -49,9 +49,42 @@ function parseAverage(raw) {
   return Number.isFinite(num) ? num : null;
 }
 
-const ID_HEADERS = new Set(['ogrenci no', 'ogrenci numarasi', 'no', 'numara', 'okul no', 'student id', 'id']);
-const NAME_HEADERS = new Set(['ad soyad', 'adi soyadi', 'ad-soyad', 'isim', 'name', 'full name', 'student name']);
-const AVG_HEADERS = new Set(['ortalama', 'genel ortalama', 'ort', 'ort.', 'average', 'avg']);
+// Most specific first: a sheet may hold both a row-number column ("No") and
+// the student number ("Öğrenci No").
+const ID_HEADERS = ['ogrenci no', 'ogrenci numarasi', 'okul no', 'student id', 'numara', 'no', 'id'];
+const NAME_HEADERS = ['ad soyad', 'adi soyadi', 'ad-soyad', 'isim', 'name', 'full name', 'student name'];
+const FIRST_NAME_HEADERS = ['ad', 'adi'];
+const SURNAME_HEADERS = ['soyad', 'soyadi'];
+const AVG_HEADERS = ['ortalama', 'genel ortalama', 'ort', 'ort.', 'average', 'avg'];
+const HEADER_SEARCH_ROWS = 20;
+
+// Finds the header row: an ID column plus a name or average column. Looking
+// for both lets title rows above it ("BLG102E Not Dökümü") pass by. Returns
+// {row, id, names, avg} (names: column list, avg: -1 when absent) or null.
+function findHeader(rows) {
+  for (let i = 0; i < Math.min(rows.length, HEADER_SEARCH_ROWS); i++) {
+    const cells = rows[i].map(normalizeHeader);
+    const find = (wanted) => {
+      for (const h of wanted) {
+        const at = cells.indexOf(h);
+        if (at !== -1) return at;
+      }
+      return -1;
+    };
+    const id = find(ID_HEADERS);
+    const name = find(NAME_HEADERS);
+    const first = find(FIRST_NAME_HEADERS);
+    const last = find(SURNAME_HEADERS);
+    const avg = find(AVG_HEADERS);
+    let names = [];
+    if (name !== -1) names = [name];
+    else if (first !== -1 && last !== -1) names = [first, last];
+    if (id === -1 || (!names.length && avg === -1)) continue;
+    if (!names.length) names = [id + 1];
+    return { row: i, id, names, avg };
+  }
+  return null;
+}
 
 // Ninova format: one student per line, "150220722   Ahmet Yılmaz (yilmaza22)".
 // The Python original sliced up to rfind("(") which chopped the last character
@@ -72,9 +105,29 @@ export function parseNinovaText(text) {
 }
 
 // CSV/TSV: first column = ID, second = name (or name split over the remaining
-// columns). Delimiter sniffed per file; quoted fields supported. A header row
-// (non-numeric first cell) is skipped.
+// columns), unless a header row says otherwise. Delimiter sniffed per file;
+// quoted fields supported. A header row (non-numeric first cell) is skipped.
 export function parseCsv(text) {
+  return rowsToStudents(splitRows(text));
+}
+
+// The paste box takes Ninova lists first and foremost. Those are tab-separated
+// too ("150220722<TAB>Ahmet Yılmaz (yilmaza22)"), so a tab alone does not make
+// a table. A gradebook header does, and so does a list split by "," or ";".
+export function parsePasted(text) {
+  const rows = splitRows(text);
+  const header = findHeader(rows);
+  const isTable = header
+    ? header.avg !== -1 || !text.includes('\t')
+    : /^\s*\d+\s*[;,]/.test(text);
+  if (isTable) {
+    const students = rowsToStudents(rows);
+    if (students.length) return students;
+  }
+  return parseNinovaText(text);
+}
+
+function splitRows(text) {
   const firstLine = text.slice(0, text.indexOf('\n') === -1 ? undefined : text.indexOf('\n'));
   const delim = [';', '\t', ','].find((d) => firstLine.includes(d)) || ',';
 
@@ -102,57 +155,27 @@ export function parseCsv(text) {
   }
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
 
-  return rowsToStudents(rows);
+  return rows;
 }
 
 // Shared for CSV and xlsx: rows of cells -> students.
-// Supports both 2-column lists (ID, Name) and Kepler gradebook exports where
-// any number of grade columns precede an "Ortalama" (Average) column.
+// A Kepler gradebook is read by its header row, with any number of grade
+// columns before "Ortalama". Without an average column the plain list rules
+// apply: ID, then the name (possibly split over the remaining columns).
 export function rowsToStudents(rows) {
-  let idCol = 0;
-  let nameCol = 1;
-  let avgCol = -1;
-  let startIdx = 0;
-
-  for (let i = 0; i < rows.length; i++) {
-    const trimmed = rows[i].map((c) => String(c ?? '').trim());
-    if (!trimmed.some(Boolean)) continue;
-    const normed = trimmed.map(normalizeHeader);
-    const foundId = normed.findIndex((h) => ID_HEADERS.has(h));
-    const foundName = normed.findIndex((h) => NAME_HEADERS.has(h));
-    const foundAvg = normed.findIndex((h) => AVG_HEADERS.has(h));
-    if (foundId !== -1 || foundName !== -1 || foundAvg !== -1) {
-      if (foundId !== -1) idCol = foundId;
-      if (foundName !== -1) nameCol = foundName;
-      if (foundAvg !== -1) avgCol = foundAvg;
-      startIdx = i + 1;
-      break;
-    }
-    if (/\d/.test(trimmed[0])) {
-      startIdx = i;
-      break;
-    }
-  }
+  const header = findHeader(rows);
+  const idCol = header ? header.id : 0;
+  const plain = !header || (header.avg === -1 && idCol === 0 && header.names[0] === 1);
 
   const students = [];
-  for (let i = startIdx; i < rows.length; i++) {
-    const trimmed = rows[i].map((c) => String(c ?? '').trim());
-    if (!trimmed.some(Boolean)) continue;
-    const id = trimmed[idCol] ?? '';
-    if (!id || !/\d/.test(id)) continue;
-
-    let name = '';
-    if (avgCol !== -1) {
-      name = trimmed[nameCol] ?? '';
-    } else if (trimmed.length > 2 && nameCol === 1 && idCol === 0) {
-      name = trimmed.slice(1).filter(Boolean).join(' ');
-    } else {
-      name = trimmed[nameCol] ?? '';
-    }
-    if (!name) continue;
-
-    const avg = avgCol !== -1 ? parseAverage(trimmed[avgCol]) : null;
-    students.push(makeStudent(id, name, avg));
+  for (const cells of header ? rows.slice(header.row + 1) : rows) {
+    const trimmed = cells.map((c) => String(c ?? '').trim());
+    const id = trimmed[idCol];
+    const nameCells = plain ? trimmed.slice(1) : header.names.map((c) => trimmed[c]);
+    const name = nameCells.filter(Boolean).join(' ');
+    if (!id || !name) continue;
+    if (!/\d/.test(id)) continue; // header or summary row ("Öğrenci No", "Ortalama", …)
+    students.push(makeStudent(id, name, header && header.avg !== -1 ? parseAverage(trimmed[header.avg]) : null));
   }
   return students;
 }

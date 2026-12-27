@@ -6,6 +6,7 @@ export const DEFAULT_CELL_FIELDS = { id: true, name: true, seat: false };
 // moves it to the end, so the lines appear in the order they were ticked.
 export const DEFAULT_CELL_ORDER = ['id', 'name', 'seat'];
 export const CELL_KEYS = ['id', 'name', 'seat'];
+// Template codes store the index (two bits): never reorder, at most four.
 export const SEATING_MODES = ['random', 'avg_asc', 'avg_desc', 'id_asc'];
 
 const state = {
@@ -67,6 +68,16 @@ export function setCellField(s, key, enabled) {
 // custom-capacity flag is on (the flag is what templates and codes carry).
 export function effectiveCaps(s = state) {
   return s.useCustomCapacities ? s.customCapacities : {};
+}
+
+export function hasAverages(s = state) {
+  return s.students.some((st) => st.average != null);
+}
+
+// Seating by average needs averages: with a list that has none, a chosen
+// average mode waits and the plan is random, as the selector then shows.
+export function effectiveMode(s = state) {
+  return s.seatingMode.startsWith('avg_') && !hasAverages(s) ? 'random' : s.seatingMode;
 }
 
 // Forget the generated plan; it no longer matches the settings or students.

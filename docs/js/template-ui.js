@@ -171,7 +171,8 @@ function applySettings({ settings, warnings, students }) {
   const keptName = !('examName' in settings);
   update((s) => {
     Object.assign(s, settings);
-    if (students) s.students = students;
+    // The same list again: keep the loaded one, which may have averages.
+    if (students && !sameStudents(s.students, students)) s.students = students;
     dropPlan(s);
   });
   onApplied({ studentsReplaced: !!students });

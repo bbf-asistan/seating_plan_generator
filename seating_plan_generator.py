@@ -218,56 +218,58 @@ class SeatingPlanGenerator:
         except ValueError:
             return None
 
+    # Most specific first: a sheet may hold both a row-number column ("No")
+    # and the student number ("Öğrenci No").
+    ID_HEADERS = ("ogrenci no", "ogrenci numarasi", "okul no", "student id", "numara", "no", "id")
+    NAME_HEADERS = ("ad soyad", "adi soyadi", "ad-soyad", "isim", "name", "full name", "student name")
+    FIRST_NAME_HEADERS = ("ad", "adi")
+    SURNAME_HEADERS = ("soyad", "soyadi")
+    AVG_HEADERS = ("ortalama", "genel ortalama", "ort", "ort.", "average", "avg")
+    HEADER_SEARCH_ROWS = 20
+
+    def _find_header(
+        self, rows: List[List[object]]
+    ) -> Optional[Tuple[int, int, List[int], int]]:
+        """Find the header row: an ID column plus a name or average column.
+
+        Looking for both lets title rows above it pass by. Returns
+        (row, id column, name columns, average column or -1), or None.
+        """
+        for i, row in enumerate(rows[: self.HEADER_SEARCH_ROWS]):
+            cells = [self._normalize_header("" if c is None else c) for c in row]
+
+            def find(wanted):
+                return next((cells.index(h) for h in wanted if h in cells), -1)
+
+            id_col, name, avg = find(self.ID_HEADERS), find(self.NAME_HEADERS), find(self.AVG_HEADERS)
+            first, last = find(self.FIRST_NAME_HEADERS), find(self.SURNAME_HEADERS)
+            names = [name] if name != -1 else [first, last] if -1 not in (first, last) else []
+            if id_col == -1 or (not names and avg == -1):
+                continue
+            return i, id_col, names or [id_col + 1], avg
+        return None
+
     def _rows_to_student_records(
         self, rows: List[List[object]]
     ) -> List[Tuple[str, str, Optional[float]]]:
-        id_headers = {"ogrenci no", "ogrenci numarasi", "no", "numara", "okul no", "student id", "id"}
-        name_headers = {"ad soyad", "adi soyadi", "ad-soyad", "isim", "name", "full name", "student name"}
-        avg_headers = {"ortalama", "genel ortalama", "ort", "ort.", "average", "avg"}
-
-        id_col, name_col, avg_col, start_idx = 0, 1, -1, 0
-        for i, row in enumerate(rows):
-            trimmed = [str(c if c is not None else "").strip() for c in row]
-            if not any(trimmed):
-                continue
-            normed = [self._normalize_header(c) for c in trimmed]
-            found_id = next((idx for idx, h in enumerate(normed) if h in id_headers), -1)
-            found_name = next((idx for idx, h in enumerate(normed) if h in name_headers), -1)
-            found_avg = next((idx for idx, h in enumerate(normed) if h in avg_headers), -1)
-            if found_id != -1 or found_name != -1 or found_avg != -1:
-                if found_id != -1:
-                    id_col = found_id
-                if found_name != -1:
-                    name_col = found_name
-                if found_avg != -1:
-                    avg_col = found_avg
-                start_idx = i + 1
-                break
-            if re.search(r"\d", trimmed[0]):
-                start_idx = i
-                break
+        """Read table rows the way the web app does (rowsToStudents in parse.js)."""
+        header = self._find_header(rows)
+        start, id_col, names, avg_col = header if header else (-1, 0, [1], -1)
+        plain = avg_col == -1 and id_col == 0 and names[0] == 1
 
         students: List[Tuple[str, str, Optional[float]]] = []
-        for row in rows[start_idx:]:
+        for row in rows[start + 1 :]:
             trimmed = [str(c if c is not None else "").strip() for c in row]
-            if not any(trimmed):
+
+            def cell(col):
+                return trimmed[col] if col < len(trimmed) else ""
+
+            student_id = cell(id_col)
+            name_cells = trimmed[1:] if plain else [cell(c) for c in names]
+            full_name = " ".join(c for c in name_cells if c)
+            if not student_id or not full_name or not re.search(r"\d", student_id):
                 continue
-            student_id = trimmed[id_col] if id_col < len(trimmed) else ""
-            if not student_id or not re.search(r"\d", student_id):
-                continue
-            if avg_col != -1:
-                full_name = trimmed[name_col] if name_col < len(trimmed) else ""
-            elif len(trimmed) > 2 and name_col == 1 and id_col == 0:
-                full_name = " ".join(c for c in trimmed[1:] if c)
-            else:
-                full_name = trimmed[name_col] if name_col < len(trimmed) else ""
-            if not full_name:
-                continue
-            avg = (
-                self._parse_average(trimmed[avg_col])
-                if avg_col != -1 and avg_col < len(trimmed)
-                else None
-            )
+            avg = self._parse_average(cell(avg_col)) if avg_col != -1 else None
             students.append((student_id, self._format_long_name(full_name), avg))
         return students
 

@@ -3,7 +3,7 @@
 
 import { getState, set, update, dropPlan } from './store.js';
 import { t } from './i18n.js';
-import { parseNinovaText, parseCsv, parseXlsx } from './parse.js';
+import { parseNinovaText, parsePasted, parseCsv, parseXlsx } from './parse.js';
 import { confirmDropPlan, showToast, wireDropzone, el } from './ui.js';
 
 let parseFailed = false; // the last input was non-empty but gave no students
@@ -81,12 +81,7 @@ async function applyPaste(area) {
   }
   lastPaste = text;
   fileName = '';
-  let students = [];
-  if (text.trim()) {
-    const looksDelimited = /[,;\t]/.test(text.split(/\r?\n/, 1)[0] || '');
-    students = looksDelimited ? parseCsv(text) : [];
-    if (!students.length) students = parseNinovaText(text);
-  }
+  const students = text.trim() ? parsePasted(text) : [];
   parseFailed = text.trim() !== '' && students.length === 0;
   replaceStudents(students);
 }
