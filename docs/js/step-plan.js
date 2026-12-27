@@ -35,6 +35,9 @@ export function initPlan(cls) {
     });
   });
 
+  const modeSelect = document.getElementById('seating-mode');
+  modeSelect.addEventListener('change', () => onModeChange(modeSelect));
+
   const seed = document.getElementById('seed');
   seed.maxLength = 9;
   seed.addEventListener('change', () => onSeedChange(seed));
@@ -98,7 +101,8 @@ export function initPlan(cls) {
 // Generates a plan from the current settings. `seedValue` '' means random.
 export function generatePlan(seedValue, patch = {}) {
   const s = getState();
-  const { plan, usedSeed } = assign(s.students, s.selectedRooms, classrooms.rooms, effectiveCaps(s), seedValue);
+  const mode = patch.seatingMode ?? s.seatingMode ?? 'random';
+  const { plan, usedSeed } = assign(s.students, s.selectedRooms, classrooms.rooms, effectiveCaps(s), seedValue, mode);
   const activeRoom = s.selectedRooms.includes(s.activeRoom) ? s.activeRoom : s.selectedRooms[0];
   selected = null;
   closeEditor();
@@ -117,6 +121,17 @@ export function ensurePlan() {
 
 async function confirmLoseEdits() {
   return !getState().planEdited || askConfirm(t('confirmReshuffle'), t('confirmReshuffleOk'));
+}
+
+async function onModeChange(select) {
+  const s = getState();
+  const mode = select.value;
+  if (mode === s.seatingMode) return;
+  if (!(await confirmLoseEdits())) {
+    select.value = s.seatingMode;
+    return;
+  }
+  generatePlan(s.seed, { seatingMode: mode });
 }
 
 // A typed seed pins the plan to it; clearing the field un-pins it (the plan
@@ -224,6 +239,15 @@ export function renderPlan(s) {
     chip.setAttribute('aria-pressed', String(!!s.cellFields[key]));
     const pos = order.indexOf(key);
     chip.querySelector('.fo').textContent = pos === -1 ? '' : String(pos + 1);
+  }
+
+  const hasAvg = s.students.some((st) => st.average != null);
+  const modeSelect = document.getElementById('seating-mode');
+  if (modeSelect) {
+    modeSelect.querySelectorAll('option[value^="avg_"]').forEach((opt) => {
+      opt.disabled = !hasAvg;
+    });
+    modeSelect.value = (!hasAvg && s.seatingMode.startsWith('avg_')) ? 'random' : s.seatingMode;
   }
 
   const seed = document.getElementById('seed');

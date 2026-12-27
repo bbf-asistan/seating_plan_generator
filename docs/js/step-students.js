@@ -81,7 +81,12 @@ async function applyPaste(area) {
   }
   lastPaste = text;
   fileName = '';
-  const students = text.trim() ? parseNinovaText(text) : [];
+  let students = [];
+  if (text.trim()) {
+    const looksDelimited = /[,;\t]/.test(text.split(/\r?\n/, 1)[0] || '');
+    students = looksDelimited ? parseCsv(text) : [];
+    if (!students.length) students = parseNinovaText(text);
+  }
   parseFailed = text.trim() !== '' && students.length === 0;
   replaceStudents(students);
 }
@@ -120,9 +125,11 @@ export function renderStudents(s) {
 
   // Rebuild the preview only when the list itself changed, not on every
   // keystroke in the exam name.
-  const signature = s.students.map((st) => `${st.id}\u0001${st.rawName}`).join('\u0002');
+  const signature = s.students.map((st) => `${st.id}\u0001${st.rawName}\u0001${st.average ?? ''}`).join('\u0002');
   if (signature === listSignature) return;
   listSignature = signature;
+  const hasAvg = s.students.some((st) => st.average != null);
+  list.classList.toggle('has-avg', hasAvg);
   const frag = document.createDocumentFragment();
   s.students.forEach((st, i) => {
     const row = el('div', 'st-row');
@@ -131,6 +138,9 @@ export function renderStudents(s) {
     const nameCell = el('span', 'st-name', st.rawName);
     nameCell.title = st.rawName;
     row.appendChild(nameCell);
+    if (hasAvg) {
+      row.appendChild(el('span', 'st-avg', st.average != null ? String(st.average) : '—'));
+    }
     frag.appendChild(row);
   });
   list.replaceChildren(frag);

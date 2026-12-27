@@ -23,10 +23,35 @@ export function formatLongName(fullName) {
 
 // Internal whitespace is kept as it is in the list (the CLI only strips the
 // ends), so a double space inside a name comes out the same in both tools.
-function makeStudent(id, rawName) {
+function makeStudent(id, rawName, average = null) {
   const clean = rawName.trim();
-  return { id: id.trim(), rawName: clean, name: formatLongName(clean) };
+  const avg = typeof average === 'number' && Number.isFinite(average) ? average : null;
+  return { id: id.trim(), rawName: clean, name: formatLongName(clean), average: avg };
 }
+
+function normalizeHeader(text) {
+  return String(text ?? '')
+    .trim()
+    .replace(/İ/g, 'i')
+    .replace(/I/g, 'ı')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ı/g, 'i');
+}
+
+function parseAverage(raw) {
+  if (raw == null) return null;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  const s = String(raw).trim();
+  if (!s || s === '-' || s === '—' || /^(n\/a|na|g|girmedi)$/i.test(s)) return null;
+  const num = Number(s.replace(',', '.'));
+  return Number.isFinite(num) ? num : null;
+}
+
+const ID_HEADERS = new Set(['ogrenci no', 'ogrenci numarasi', 'no', 'numara', 'okul no', 'student id', 'id']);
+const NAME_HEADERS = new Set(['ad soyad', 'adi soyadi', 'ad-soyad', 'isim', 'name', 'full name', 'student name']);
+const AVG_HEADERS = new Set(['ortalama', 'genel ortalama', 'ort', 'ort.', 'average', 'avg']);
 
 // Ninova format: one student per line, "150220722   Ahmet Yılmaz (yilmaza22)".
 // The Python original sliced up to rfind("(") which chopped the last character
@@ -81,16 +106,53 @@ export function parseCsv(text) {
 }
 
 // Shared for CSV and xlsx: rows of cells -> students.
+// Supports both 2-column lists (ID, Name) and Kepler gradebook exports where
+// any number of grade columns precede an "Ortalama" (Average) column.
 export function rowsToStudents(rows) {
-  const students = [];
-  for (const cells of rows) {
-    const trimmed = cells.map((c) => String(c ?? '').trim());
+  let idCol = 0;
+  let nameCol = 1;
+  let avgCol = -1;
+  let startIdx = 0;
+
+  for (let i = 0; i < rows.length; i++) {
+    const trimmed = rows[i].map((c) => String(c ?? '').trim());
     if (!trimmed.some(Boolean)) continue;
-    const id = trimmed[0];
-    const name = trimmed.slice(1).filter(Boolean).join(' ');
-    if (!id || !name) continue;
-    if (!/\d/.test(id)) continue; // header row ("Öğrenci No", "ID", …)
-    students.push(makeStudent(id, name));
+    const normed = trimmed.map(normalizeHeader);
+    const foundId = normed.findIndex((h) => ID_HEADERS.has(h));
+    const foundName = normed.findIndex((h) => NAME_HEADERS.has(h));
+    const foundAvg = normed.findIndex((h) => AVG_HEADERS.has(h));
+    if (foundId !== -1 || foundName !== -1 || foundAvg !== -1) {
+      if (foundId !== -1) idCol = foundId;
+      if (foundName !== -1) nameCol = foundName;
+      if (foundAvg !== -1) avgCol = foundAvg;
+      startIdx = i + 1;
+      break;
+    }
+    if (/\d/.test(trimmed[0])) {
+      startIdx = i;
+      break;
+    }
+  }
+
+  const students = [];
+  for (let i = startIdx; i < rows.length; i++) {
+    const trimmed = rows[i].map((c) => String(c ?? '').trim());
+    if (!trimmed.some(Boolean)) continue;
+    const id = trimmed[idCol] ?? '';
+    if (!id || !/\d/.test(id)) continue;
+
+    let name = '';
+    if (avgCol !== -1) {
+      name = trimmed[nameCol] ?? '';
+    } else if (trimmed.length > 2 && nameCol === 1 && idCol === 0) {
+      name = trimmed.slice(1).filter(Boolean).join(' ');
+    } else {
+      name = trimmed[nameCol] ?? '';
+    }
+    if (!name) continue;
+
+    const avg = avgCol !== -1 ? parseAverage(trimmed[avgCol]) : null;
+    students.push(makeStudent(id, name, avg));
   }
   return students;
 }
