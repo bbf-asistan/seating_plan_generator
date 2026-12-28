@@ -1,15 +1,20 @@
 import argparse
+import csv
 import json
 import os
 import platform
 import random
+import re
 import shutil
 import subprocess
+import unicodedata
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from openpyxl import load_workbook, Workbook
 from openpyxl.styles import Alignment, Font
+from openpyxl.utils import column_index_from_string
+from openpyxl.utils.cell import coordinate_from_string
 from pypdf import PdfWriter, PdfReader
 
 # Only import win32com on Windows
@@ -133,6 +138,14 @@ class SeatingPlanGenerator:
             # Parse cell parameters if provided, otherwise use default
             self.cell_params = input_data.get("cell_params", ["student_id", "name"])
 
+            # Parse seating mode if provided, otherwise default to random
+            self.seating_mode = input_data.get("seating_mode", "random")
+            valid_modes = ("random", "avg_asc", "avg_desc", "id_asc")
+            if self.seating_mode not in valid_modes:
+                raise ValueError(
+                    f"Invalid seating_mode: {self.seating_mode}. Valid modes are: {valid_modes}"
+                )
+
             # Validate cell parameters
             valid_params = ["seat_number", "student_id", "name"]
             invalid_params = [
@@ -182,42 +195,163 @@ class SeatingPlanGenerator:
 
         return full_name
 
-    def _load_student_ids(self, student_file: str) -> List[Tuple[str, str]]:
-        """Load student IDs and names from text file."""
+    @staticmethod
+    def _normalize_header(text: object) -> str:
+        s = str(text or "").strip().replace("İ", "i").replace("I", "ı").lower()
+        s = "".join(
+            ch for ch in unicodedata.normalize("NFD", s)
+            if unicodedata.category(ch) != "Mn"
+        )
+        return s.replace("ı", "i")
+
+    @staticmethod
+    def _parse_average(raw: object) -> Optional[float]:
+        if raw is None:
+            return None
+        if isinstance(raw, (int, float)):
+            return float(raw)
+        s = str(raw).strip()
+        if not s or s in ("-", "—") or re.match(r"^(n/a|na|g|girmedi)$", s, re.I):
+            return None
         try:
+            return float(s.replace(",", "."))
+        except ValueError:
+            return None
+
+    # Most specific first: a sheet may hold both a row-number column ("No")
+    # and the student number ("Öğrenci No").
+    ID_HEADERS = ("ogrenci no", "ogrenci numarasi", "okul no", "student id", "numara", "no", "id")
+    NAME_HEADERS = ("ad soyad", "adi soyadi", "ad-soyad", "isim", "name", "full name", "student name")
+    FIRST_NAME_HEADERS = ("ad", "adi")
+    SURNAME_HEADERS = ("soyad", "soyadi")
+    AVG_HEADERS = ("ortalama", "genel ortalama", "ort", "ort.", "average", "avg")
+    HEADER_SEARCH_ROWS = 20
+
+    def _find_header(
+        self, rows: List[List[object]]
+    ) -> Optional[Tuple[int, int, List[int], int]]:
+        """Find the header row: an ID column plus a name or average column.
+
+        Looking for both lets title rows above it pass by. Returns
+        (row, id column, name columns, average column or -1), or None.
+        """
+        for i, row in enumerate(rows[: self.HEADER_SEARCH_ROWS]):
+            cells = [self._normalize_header("" if c is None else c) for c in row]
+
+            def find(wanted):
+                return next((cells.index(h) for h in wanted if h in cells), -1)
+
+            id_col, name, avg = find(self.ID_HEADERS), find(self.NAME_HEADERS), find(self.AVG_HEADERS)
+            first, last = find(self.FIRST_NAME_HEADERS), find(self.SURNAME_HEADERS)
+            names = [name] if name != -1 else [first, last] if -1 not in (first, last) else []
+            if id_col == -1 or (not names and avg == -1):
+                continue
+            return i, id_col, names or [id_col + 1], avg
+        return None
+
+    def _rows_to_student_records(
+        self, rows: List[List[object]]
+    ) -> List[Tuple[str, str, Optional[float]]]:
+        """Read table rows the way the web app does (rowsToStudents in parse.js)."""
+        header = self._find_header(rows)
+        start, id_col, names, avg_col = header if header else (-1, 0, [1], -1)
+        plain = avg_col == -1 and id_col == 0 and names[0] == 1
+
+        students: List[Tuple[str, str, Optional[float]]] = []
+        for row in rows[start + 1 :]:
+            trimmed = [str(c if c is not None else "").strip() for c in row]
+
+            def cell(col):
+                return trimmed[col] if col < len(trimmed) else ""
+
+            student_id = cell(id_col)
+            name_cells = trimmed[1:] if plain else [cell(c) for c in names]
+            full_name = " ".join(c for c in name_cells if c)
+            if not student_id or not full_name or not re.search(r"\d", student_id):
+                continue
+            avg = self._parse_average(cell(avg_col)) if avg_col != -1 else None
+            students.append((student_id, self._format_long_name(full_name), avg))
+        return students
+
+    def _load_student_records(
+        self, student_file: str
+    ) -> List[Tuple[str, str, Optional[float]]]:
+        """Load student IDs, formatted names, and optional averages (.txt, .csv/.tsv, .xlsx)."""
+        path = Path(student_file)
+        if not path.exists():
+            raise Exception(f"Student ID file {student_file} not found")
+
+        suffix = path.suffix.lower()
+        try:
+            if suffix == ".xlsx":
+                wb = load_workbook(student_file, data_only=True, read_only=True)
+                try:
+                    ws = wb.active
+                    rows = [list(r) for r in ws.iter_rows(values_only=True)]
+                finally:
+                    wb.close()
+                return self._rows_to_student_records(rows)
+
+            if suffix in (".csv", ".tsv"):
+                with open(student_file, "r", encoding="utf-8-sig", newline="") as f:
+                    content = f.read()
+                first_line = content.splitlines()[0] if content.splitlines() else ""
+                delim = next((d for d in (";", "\t", ",") if d in first_line), ",")
+                rows = list(csv.reader(content.splitlines(), delimiter=delim))
+                return self._rows_to_student_records(rows)
+
             with open(student_file, "r", encoding="utf-8") as f:
-                students = []
+                students: List[Tuple[str, str, Optional[float]]] = []
                 for line in f:
                     if line.strip():
-                        # Get the ID (first sequence of digits)
                         student_id = line.strip().split()[0]
-
-                        # Get everything after the ID until the nickname
                         name_start = len(student_id)
                         nickname_start = line.rfind("(")
-
-                        # Extract and clean the name
-                        full_name = line[name_start:nickname_start].strip()
-
-                        # Format long names
-                        formatted_name = self._format_long_name(full_name)
-
-                        students.append((student_id, formatted_name))
+                        full_name = (
+                            line[name_start:nickname_start].strip()
+                            if nickname_start != -1
+                            else line[name_start:].strip()
+                        )
+                        students.append((student_id, self._format_long_name(full_name), None))
                 return students
-        except FileNotFoundError:
-            raise Exception(f"Student ID file {student_file} not found")
         except Exception as e:
             raise Exception(f"Error reading student ID file: {str(e)}")
+
+    def _load_student_ids(self, student_file: str) -> List[Tuple[str, str]]:
+        """Load student IDs and names from file."""
+        return [(sid, name) for sid, name, _ in self._load_student_records(student_file)]
+
+    @staticmethod
+    def _seat_sort_key(cell_ref: str) -> Tuple[int, int]:
+        col_str, row_num = coordinate_from_string(cell_ref)
+        return (row_num, column_index_from_string(col_str))
 
     def generate_seating_plan(
         self,
     ) -> Tuple[Dict[str, Dict[str, Tuple[str, str]]], str]:
         """Generate seating plan based on input specifications."""
         # Load student data
-        students = self._load_student_ids(self.student_file)
+        records = self._load_student_records(self.student_file)
 
-        # Shuffle students
-        random.shuffle(students)
+        mode = getattr(self, "seating_mode", "random")
+        if mode in ("avg_asc", "avg_desc") and not any(r[2] is not None for r in records):
+            raise ValueError(
+                f"seating_mode='{mode}' requires an 'Ortalama' / 'Average' column in {self.student_file}"
+            )
+
+        if mode == "id_asc":
+            records.sort(key=lambda r: r[0])
+        else:
+            random.shuffle(records)
+            if mode == "avg_asc":
+                records.sort(key=lambda r: r[2] if r[2] is not None else float("-inf"))
+            elif mode == "avg_desc":
+                records.sort(
+                    key=lambda r: r[2] if r[2] is not None else float("-inf"),
+                    reverse=True,
+                )
+
+        students = [(sid, name) for sid, name, _ in records]
 
         # Calculate total capacity
         total_capacity = sum(self.room_capacities.values())
@@ -235,14 +369,15 @@ class SeatingPlanGenerator:
         for room, capacity in self.room_capacities.items():
             room_seats = self.seat_mappings[room]
             seating_plan[room] = {}
+            take_count = min(capacity, len(students) - student_index, len(room_seats))
+            seat_nums = list(room_seats.keys())[:take_count]
 
-            # Assign students to seats based on configuration order
-            for seat_num in room_seats.keys():
-                if student_index < len(students) and len(seating_plan[room]) < capacity:
-                    seating_plan[room][seat_num] = students[student_index]
-                    student_index += 1
-                else:
-                    break
+            if mode != "random":
+                seat_nums.sort(key=lambda sn: self._seat_sort_key(room_seats[sn]))
+
+            for seat_num in seat_nums:
+                seating_plan[room][seat_num] = students[student_index]
+                student_index += 1
 
         return seating_plan, self.output_directory
 
@@ -637,6 +772,11 @@ def parse_arguments():
         help="Only perform PDF operations (convert Excel to PDF and merge) without generating new seating plans",
     )
     parser.add_argument(
+        "--mode",
+        choices=["random", "avg_asc", "avg_desc", "id_asc"],
+        help="Seating order mode (overrides seating_mode in input.json)",
+    )
+    parser.add_argument(
         "--seed", type=int, help="Random seed for reproducible student shuffling"
     )
     parser.add_argument(
@@ -652,6 +792,7 @@ def run_generation_pipeline(
     input_file: str = "input.json",
     pdf_only: bool = False,
     seed: int = None,
+    seating_mode: str = None,
     overwrite_output: bool = False,
     allow_prompt: bool = True,
 ) -> Dict[str, object]:
@@ -661,6 +802,8 @@ def run_generation_pipeline(
         print(f"Using random seed: {seed}")
 
     generator = SeatingPlanGenerator(config_file, input_file)
+    if seating_mode is not None:
+        generator.seating_mode = seating_mode
 
     if not pdf_only:
         seating_plan, output_directory = generator.generate_seating_plan()
@@ -711,6 +854,7 @@ def main():
             input_file=args.input,
             pdf_only=args.pdf_only,
             seed=args.seed,
+            seating_mode=args.mode,
             overwrite_output=args.overwrite_output,
             allow_prompt=True,
         )

@@ -3,7 +3,7 @@
 // another (works on touch screens and across rooms), drag and drop (mouse),
 // and the seat editor (double-click or the selection bar).
 
-import { getState, set, update, setCellField, activeCellOrder, effectiveCaps, CELL_KEYS } from './store.js';
+import { getState, set, update, setCellField, activeCellOrder, effectiveCaps, effectiveMode, hasAverages, CELL_KEYS } from './store.js';
 import { assign } from './algorithm.js';
 import { t, esc } from './i18n.js';
 import { renderGrid, renderRoomTabs } from './grid.js';
@@ -34,6 +34,9 @@ export function initPlan(cls) {
       update((s) => setCellField(s, key, !s.cellFields[key]));
     });
   });
+
+  const modeSelect = document.getElementById('seating-mode');
+  modeSelect.addEventListener('change', () => onModeChange(modeSelect));
 
   const seed = document.getElementById('seed');
   seed.maxLength = 9;
@@ -98,7 +101,8 @@ export function initPlan(cls) {
 // Generates a plan from the current settings. `seedValue` '' means random.
 export function generatePlan(seedValue, patch = {}) {
   const s = getState();
-  const { plan, usedSeed } = assign(s.students, s.selectedRooms, classrooms.rooms, effectiveCaps(s), seedValue);
+  const mode = effectiveMode({ ...s, ...patch });
+  const { plan, usedSeed } = assign(s.students, s.selectedRooms, classrooms.rooms, effectiveCaps(s), seedValue, mode);
   const activeRoom = s.selectedRooms.includes(s.activeRoom) ? s.activeRoom : s.selectedRooms[0];
   selected = null;
   closeEditor();
@@ -117,6 +121,17 @@ export function ensurePlan() {
 
 async function confirmLoseEdits() {
   return !getState().planEdited || askConfirm(t('confirmReshuffle'), t('confirmReshuffleOk'));
+}
+
+async function onModeChange(select) {
+  const s = getState();
+  const mode = select.value;
+  if (mode === effectiveMode(s)) return;
+  if (!(await confirmLoseEdits())) {
+    select.value = effectiveMode(s);
+    return;
+  }
+  generatePlan(s.seed, { seatingMode: mode });
 }
 
 // A typed seed pins the plan to it; clearing the field un-pins it (the plan
@@ -225,6 +240,12 @@ export function renderPlan(s) {
     const pos = order.indexOf(key);
     chip.querySelector('.fo').textContent = pos === -1 ? '' : String(pos + 1);
   }
+
+  const modeSelect = document.getElementById('seating-mode');
+  modeSelect.querySelectorAll('option[value^="avg_"]').forEach((opt) => {
+    opt.disabled = !hasAverages(s);
+  });
+  modeSelect.value = effectiveMode(s);
 
   const seed = document.getElementById('seed');
   if (document.activeElement !== seed) seed.value = s.seed;

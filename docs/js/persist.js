@@ -139,6 +139,7 @@ export function loadSession(rooms) {
           id: String(s.id ?? ''),
           name: String(s.name ?? ''),
           rawName: String(s.rawName ?? s.name ?? ''),
+          average: typeof s.average === 'number' && Number.isFinite(s.average) ? s.average : null,
         }))
     : [];
 

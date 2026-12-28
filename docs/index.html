@@ -169,6 +169,15 @@
                 <button type="button" class="toggle-chip" data-field="name" aria-pressed="true"><span data-i18n="fieldName">Ad Soyad</span><b class="fo" data-fo="name"></b></button>
                 <button type="button" class="toggle-chip" data-field="seat" aria-pressed="false"><span data-i18n="fieldSeat">Sıra No</span><b class="fo" data-fo="seat"></b></button>
               </div>
+              <label class="mode-pill" data-i18n-title="modeHint">
+                <span data-i18n="modeShort">Düzen</span>
+                <select id="seating-mode" data-i18n-aria="modeShort">
+                  <option value="random" data-i18n="modeRandom">Rastgele</option>
+                  <option value="avg_asc" data-i18n="modeAvgAsc">Ortalama (Düşük → Yüksek)</option>
+                  <option value="avg_desc" data-i18n="modeAvgDesc">Ortalama (Yüksek → Düşük)</option>
+                  <option value="id_asc" data-i18n="modeIdAsc">Öğrenci No (Artan)</option>
+                </select>
+              </label>
               <label class="seed-pill" data-i18n-title="seedHint">
                 <span data-i18n="seedShort">Tohum</span>
                 <input id="seed" type="text" inputmode="numeric" autocomplete="off" spellcheck="false">
