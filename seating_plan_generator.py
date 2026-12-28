@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import unicodedata
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -20,6 +21,32 @@ from pypdf import PdfWriter, PdfReader
 # Only import win32com on Windows
 if platform.system() == "Windows":
     import win32com.client  # type: ignore
+
+
+class _TableReader(HTMLParser):
+    """Collects the rows of every table in an HTML page as plain text cells."""
+
+    def __init__(self):
+        super().__init__()
+        self.tables: List[List[List[str]]] = []
+        self._cell: Optional[List[str]] = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "table":
+            self.tables.append([])
+        elif tag == "tr" and self.tables:
+            self.tables[-1].append([])
+        elif tag in ("td", "th") and self.tables and self.tables[-1]:
+            self._cell = []
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self._cell is not None:
+            self.tables[-1][-1].append(" ".join("".join(self._cell).split()))
+            self._cell = None
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell.append(data)
 
 
 class SeatingPlanGenerator:
@@ -129,6 +156,9 @@ class SeatingPlanGenerator:
 
             # Parse other input data
             self.student_file = input_data["student_ids_file"]
+            # Optional: averages from a second file, matched by student ID
+            # (Ninova's grade export has no names)
+            self.grades_file = input_data.get("grades_file")
             # if it is not provided, use the current file's directory
             self.output_directory = input_data.get(
                 "output_directory", os.path.dirname(os.path.abspath(__file__))
@@ -219,8 +249,11 @@ class SeatingPlanGenerator:
             return None
 
     # Most specific first: a sheet may hold both a row-number column ("No")
-    # and the student number ("Öğrenci No").
-    ID_HEADERS = ("ogrenci no", "ogrenci numarasi", "okul no", "student id", "numara", "no", "id")
+    # and the student number ("Öğrenci No"). Ninova's grade export heads it
+    # "Öğrenciler".
+    ID_HEADERS = (
+        "ogrenci no", "ogrenci numarasi", "ogrenciler", "okul no", "student id", "numara", "no", "id",
+    )
     NAME_HEADERS = ("ad soyad", "adi soyadi", "ad-soyad", "isim", "name", "full name", "student name")
     FIRST_NAME_HEADERS = ("ad", "adi")
     SURNAME_HEADERS = ("soyad", "soyadi")
@@ -232,8 +265,9 @@ class SeatingPlanGenerator:
     ) -> Optional[Tuple[int, int, List[int], int]]:
         """Find the header row: an ID column plus a name or average column.
 
-        Looking for both lets title rows above it pass by. Returns
-        (row, id column, name columns, average column or -1), or None.
+        Looking for both lets title rows above it pass by. Returns (row, id
+        column, name columns, average column or -1), or None. The name columns
+        are empty when the table has no names.
         """
         for i, row in enumerate(rows[: self.HEADER_SEARCH_ROWS]):
             cells = [self._normalize_header("" if c is None else c) for c in row]
@@ -246,8 +280,18 @@ class SeatingPlanGenerator:
             names = [name] if name != -1 else [first, last] if -1 not in (first, last) else []
             if id_col == -1 or (not names and avg == -1):
                 continue
-            return i, id_col, names or [id_col + 1], avg
+            # An unknown heading next to the ID is still the name if it holds
+            # names; in Ninova's grade export that column is the first grade.
+            if not names and self._holds_names(rows[i + 1 :], id_col + 1):
+                names = [id_col + 1]
+            return i, id_col, names, avg
         return None
+
+    @staticmethod
+    def _holds_names(rows: List[List[object]], col: int) -> bool:
+        """True when most cells of a column are at least two words of letters."""
+        named = [r for r in rows if col < len(r) and re.search(r"[^\W\d_]\s+[^\W\d_]", str(r[col] or ""))]
+        return len(named) * 2 > len(rows)
 
     def _rows_to_student_records(
         self, rows: List[List[object]]
@@ -255,7 +299,7 @@ class SeatingPlanGenerator:
         """Read table rows the way the web app does (rowsToStudents in parse.js)."""
         header = self._find_header(rows)
         start, id_col, names, avg_col = header if header else (-1, 0, [1], -1)
-        plain = avg_col == -1 and id_col == 0 and names[0] == 1
+        plain = avg_col == -1 and id_col == 0 and names[0] == 1  # names is set without avg
 
         students: List[Tuple[str, str, Optional[float]]] = []
         for row in rows[start + 1 :]:
@@ -267,7 +311,9 @@ class SeatingPlanGenerator:
             student_id = cell(id_col)
             name_cells = trimmed[1:] if plain else [cell(c) for c in names]
             full_name = " ".join(c for c in name_cells if c)
-            if not student_id or not full_name or not re.search(r"\d", student_id):
+            if not student_id or not re.search(r"\d", student_id):
+                continue
+            if not full_name and names:
                 continue
             avg = self._parse_average(cell(avg_col)) if avg_col != -1 else None
             students.append((student_id, self._format_long_name(full_name), avg))
@@ -276,13 +322,28 @@ class SeatingPlanGenerator:
     def _load_student_records(
         self, student_file: str
     ) -> List[Tuple[str, str, Optional[float]]]:
-        """Load student IDs, formatted names, and optional averages (.txt, .csv/.tsv, .xlsx)."""
+        """Load student IDs, formatted names, and optional averages.
+
+        Reads .txt, .csv/.tsv, .xlsx and Ninova's grade export: an HTML page
+        named .xls, without names.
+        """
         path = Path(student_file)
         if not path.exists():
             raise Exception(f"Student ID file {student_file} not found")
 
         suffix = path.suffix.lower()
         try:
+            if suffix == ".xls":
+                content = path.read_bytes()
+                if not content.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<"):
+                    raise ValueError("old Excel .xls files are not supported, save it as .xlsx")
+                reader = _TableReader()
+                reader.feed(content.decode("utf-8-sig"))
+                table = next((t for t in reader.tables if self._find_header(t)), None)
+                if table is None:
+                    raise ValueError("no table with student numbers found")
+                return self._rows_to_student_records(table)
+
             if suffix == ".xlsx":
                 wb = load_workbook(student_file, data_only=True, read_only=True)
                 try:
@@ -321,6 +382,17 @@ class SeatingPlanGenerator:
         """Load student IDs and names from file."""
         return [(sid, name) for sid, name, _ in self._load_student_records(student_file)]
 
+    def _add_averages(
+        self, records: List[Tuple[str, str, Optional[float]]], grades_file: str
+    ) -> List[Tuple[str, str, Optional[float]]]:
+        """Take the averages from grades_file for the same student IDs."""
+        averages = {sid: avg for sid, _, avg in self._load_student_records(grades_file)}
+        matched = sum(1 for sid, _, _ in records if sid in averages)
+        if not matched:
+            raise ValueError(f"No student ID in {grades_file} matches {self.student_file}")
+        print(f"Averages found for {matched} of {len(records)} students")
+        return [(sid, name, averages.get(sid, avg)) for sid, name, avg in records]
+
     @staticmethod
     def _seat_sort_key(cell_ref: str) -> Tuple[int, int]:
         col_str, row_num = coordinate_from_string(cell_ref)
@@ -332,11 +404,13 @@ class SeatingPlanGenerator:
         """Generate seating plan based on input specifications."""
         # Load student data
         records = self._load_student_records(self.student_file)
+        if self.grades_file:
+            records = self._add_averages(records, self.grades_file)
 
         mode = getattr(self, "seating_mode", "random")
         if mode in ("avg_asc", "avg_desc") and not any(r[2] is not None for r in records):
             raise ValueError(
-                f"seating_mode='{mode}' requires an 'Ortalama' / 'Average' column in {self.student_file}"
+                f"seating_mode='{mode}' requires an 'Ortalama' / 'Average' column in {self.grades_file or self.student_file}"
             )
 
         if mode == "id_asc":
@@ -433,7 +507,7 @@ class SeatingPlanGenerator:
                                 cell_parts.append(f"({seat_id})")
                             elif param == "student_id":
                                 cell_parts.append(student_id)
-                            elif param == "name":
+                            elif param == "name" and name:
                                 cell_parts.append(name)
                         ws_full[cell] = "\n".join(cell_parts)
 

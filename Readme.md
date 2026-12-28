@@ -113,6 +113,8 @@ Format 2
 - `student_ids_file`: Öğrenci ID'lerini, adlarını ve mail adreslerini içeren metin dosyası
 - `output_directory`: Çıktı dosyalarının kaydedileceği dizin
 - `cell_params`: Oluşan pdf de hangi bilgilerin görünmesini istediğinizi belirtin. 
+- `seating_mode` (isteğe bağlı): Oturma düzeni. `random` (varsayılan), `avg_asc` (düşük ortalama önde), `avg_desc` (yüksek ortalama önde) veya `id_asc` (öğrenci numarasına göre). Komut satırında `--mode` ile de verilebilir.
+- `grades_file` (isteğe bağlı): Ortalamaların okunacağı dosya. Kepler not dökümünde (`.xlsx`) ad ve ortalama birlikte bulunduğundan dosya doğrudan `student_ids_file` olarak verilebilir. Ninova not dosyasında (`.xls`) ad yoktur; onu `grades_file` olarak verin, ortalamalar öğrenci numarasına göre eşleştirilir.
 
 #### 3. Öğrenci ID'leri Dosyası (`input.json`'da `student_ids_file` alanı)
 ```text

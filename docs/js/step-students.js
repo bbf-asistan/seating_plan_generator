@@ -1,9 +1,10 @@
 // Step 1: exam name and student list (pasted from Ninova or uploaded as
-// .txt / .xlsx / .csv), with a live preview of what was read.
+// .txt / .xls / .xlsx / .csv), with a live preview of what was read. Ninova's
+// grade export has no names, so it is matched to the list by student number.
 
 import { getState, set, update, dropPlan } from './store.js';
 import { t } from './i18n.js';
-import { parseNinovaText, parsePasted, parseCsv, parseXlsx } from './parse.js';
+import { parseNinovaText, parsePasted, parseCsv, parseSpreadsheet, addAverages } from './parse.js';
 import { confirmDropPlan, showToast, wireDropzone, el } from './ui.js';
 
 let parseFailed = false; // the last input was non-empty but gave no students
@@ -72,6 +73,36 @@ function replaceStudents(students) {
   });
 }
 
+const isNameless = (students) => students.length > 0 && students.every((st) => !st.rawName);
+const isNamed = (students) => students.some((st) => st.rawName);
+
+// Puts a newly read list in place. Grades without names and a list with names
+// belong together, whichever comes first: the averages go to the same student
+// numbers. Returns false when the current list was kept as it was.
+function loadStudents(incoming) {
+  const current = getState().students;
+  const gradesArrived = isNameless(incoming) && isNamed(current);
+  const namesArrived = isNamed(incoming) && isNameless(current);
+  if (!gradesArrived && !namesArrived) {
+    replaceStudents(incoming);
+    if (isNameless(incoming)) showToast(t('gradesNoNames'));
+    return true;
+  }
+
+  const [list, graded] = gradesArrived ? [current, incoming] : [incoming, current];
+  const { students, matched, unknown } = addAverages(list, graded);
+  if (!matched) {
+    if (namesArrived) replaceStudents(incoming); // an unrelated list
+    else showToast(t('gradesNoMatch'), true);
+    return namesArrived;
+  }
+  replaceStudents(students);
+  const messages = [t('gradesMatched', { n: matched, total: list.length })];
+  if (unknown) messages.push(t('gradesUnknown', { n: unknown }));
+  showToast(messages.join(' · '), unknown > 0);
+  return true;
+}
+
 async function applyPaste(area) {
   const text = area.value;
   if (text === lastPaste) return;
@@ -83,7 +114,7 @@ async function applyPaste(area) {
   fileName = '';
   const students = text.trim() ? parsePasted(text) : [];
   parseFailed = text.trim() !== '' && students.length === 0;
-  replaceStudents(students);
+  loadStudents(students);
 }
 
 async function loadFile(file) {
@@ -91,7 +122,7 @@ async function loadFile(file) {
   try {
     if (/\.txt$/i.test(file.name)) students = parseNinovaText(await file.text());
     else if (/\.(csv|tsv)$/i.test(file.name)) students = parseCsv(await file.text());
-    else students = await parseXlsx(await file.arrayBuffer());
+    else students = await parseSpreadsheet(await file.arrayBuffer());
   } catch (err) {
     console.error(err);
     showToast(t('parseError'), true);
@@ -99,8 +130,8 @@ async function loadFile(file) {
   }
   if (!(await confirmDropPlan())) return;
   parseFailed = students.length === 0;
-  fileName = students.length ? file.name : '';
-  replaceStudents(students);
+  if (loadStudents(students)) fileName = students.length ? file.name : '';
+  renderStudents(getState());
 }
 
 export function renderStudents(s) {

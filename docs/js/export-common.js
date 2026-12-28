@@ -29,7 +29,7 @@ export function seatLines(snap, mode, state) {
   const lines = [];
   for (const key of activeCellOrder(state)) {
     if (key === 'id') lines.push(snap.id);
-    else if (key === 'name') lines.push(snap.name);
+    else if (key === 'name' && snap.name) lines.push(snap.name); // none: no blank line
     else if (key === 'seat') lines.push(`(${snap.seat})`);
   }
   return lines;
