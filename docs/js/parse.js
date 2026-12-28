@@ -1,4 +1,5 @@
-// Student list parsing: Ninova text / .txt, CSV/TSV, and .xlsx (via ExcelJS).
+// Student list parsing: Ninova text / .txt, CSV/TSV, .xlsx (via ExcelJS) and
+// Ninova's grade export (an HTML page named .xls).
 // Port of _load_student_ids / _format_long_name from seating_plan_generator.py.
 
 const MAX_NAME_LEN = 16;
@@ -50,8 +51,8 @@ function parseAverage(raw) {
 }
 
 // Most specific first: a sheet may hold both a row-number column ("No") and
-// the student number ("Öğrenci No").
-const ID_HEADERS = ['ogrenci no', 'ogrenci numarasi', 'okul no', 'student id', 'numara', 'no', 'id'];
+// the student number ("Öğrenci No"). Ninova's grade export heads it "Öğrenciler".
+const ID_HEADERS = ['ogrenci no', 'ogrenci numarasi', 'ogrenciler', 'okul no', 'student id', 'numara', 'no', 'id'];
 const NAME_HEADERS = ['ad soyad', 'adi soyadi', 'ad-soyad', 'isim', 'name', 'full name', 'student name'];
 const FIRST_NAME_HEADERS = ['ad', 'adi'];
 const SURNAME_HEADERS = ['soyad', 'soyadi'];
@@ -60,7 +61,8 @@ const HEADER_SEARCH_ROWS = 20;
 
 // Finds the header row: an ID column plus a name or average column. Looking
 // for both lets title rows above it ("BLG102E Not Dökümü") pass by. Returns
-// {row, id, names, avg} (names: column list, avg: -1 when absent) or null.
+// {row, id, names, avg} (names: column list, empty when the table has no
+// names; avg: -1 when absent) or null.
 function findHeader(rows) {
   for (let i = 0; i < Math.min(rows.length, HEADER_SEARCH_ROWS); i++) {
     const cells = rows[i].map(normalizeHeader);
@@ -80,10 +82,18 @@ function findHeader(rows) {
     if (name !== -1) names = [name];
     else if (first !== -1 && last !== -1) names = [first, last];
     if (id === -1 || (!names.length && avg === -1)) continue;
-    if (!names.length) names = [id + 1];
+    // An unknown heading next to the ID is still the name if it holds names;
+    // in Ninova's grade export that column is the first grade.
+    if (!names.length && holdsNames(rows.slice(i + 1), id + 1)) names = [id + 1];
     return { row: i, id, names, avg };
   }
   return null;
+}
+
+// True when most cells of a column are at least two words of letters.
+function holdsNames(rows, col) {
+  const named = rows.filter((cells) => /\p{L}\s+\p{L}/u.test(String(cells[col] ?? '')));
+  return named.length * 2 > rows.length;
 }
 
 // Ninova format: one student per line, "150220722   Ahmet Yılmaz (yilmaza22)".
@@ -161,7 +171,8 @@ function splitRows(text) {
 // Shared for CSV and xlsx: rows of cells -> students.
 // A Kepler gradebook is read by its header row, with any number of grade
 // columns before "Ortalama". Without an average column the plain list rules
-// apply: ID, then the name (possibly split over the remaining columns).
+// apply: ID, then the name (possibly split over the remaining columns). A
+// gradebook without names (Ninova's) gives students with an empty name.
 export function rowsToStudents(rows) {
   const header = findHeader(rows);
   const idCol = header ? header.id : 0;
@@ -173,11 +184,45 @@ export function rowsToStudents(rows) {
     const id = trimmed[idCol];
     const nameCells = plain ? trimmed.slice(1) : header.names.map((c) => trimmed[c]);
     const name = nameCells.filter(Boolean).join(' ');
-    if (!id || !name) continue;
+    if (!id || (!name && (!header || header.names.length))) continue;
     if (!/\d/.test(id)) continue; // header or summary row ("Öğrenci No", "Ortalama", …)
     students.push(makeStudent(id, name, header && header.avg !== -1 ? parseAverage(trimmed[header.avg]) : null));
   }
   return students;
+}
+
+// Adds the averages of `graded` to the same student numbers in `students`.
+// Returns {students, matched, unknown}; unknown: how many graded students are
+// not in the list (they are left out: the list decides who sits the exam).
+export function addAverages(students, graded) {
+  const averages = new Map(graded.map((st) => [st.id, st.average]));
+  const ids = new Set(students.map((st) => st.id));
+  return {
+    students: students.map((st) => (averages.has(st.id) ? { ...st, average: averages.get(st.id) } : st)),
+    matched: students.filter((st) => averages.has(st.id)).length,
+    unknown: graded.filter((st) => !ids.has(st.id)).length,
+  };
+}
+
+// Any spreadsheet upload. Told apart by content, not by name: Ninova's grade
+// export is an HTML page called .xls, a real .xlsx is a zip.
+export async function parseSpreadsheet(arrayBuffer) {
+  const start = new TextDecoder().decode(arrayBuffer.slice(0, 64)).trimStart();
+  return start.startsWith('<')
+    ? parseHtmlTable(new TextDecoder().decode(arrayBuffer))
+    : parseXlsx(arrayBuffer);
+}
+
+// The first table with a known header row. DOMParser builds an inert document:
+// nothing in the file runs or loads.
+export function parseHtmlTable(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  for (const table of doc.querySelectorAll('table')) {
+    const rows = Array.from(table.rows, (row) =>
+      Array.from(row.cells, (cell) => cell.textContent.replace(/\s+/g, ' ').trim()));
+    if (findHeader(rows)) return rowsToStudents(rows);
+  }
+  return [];
 }
 
 // .xlsx via ExcelJS (loaded globally from vendor/). First sheet only.

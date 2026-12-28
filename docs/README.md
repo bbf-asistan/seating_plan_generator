@@ -2,7 +2,7 @@
 
 `docs/` klasörü, kurulum gerektirmeyen ve tamamen tarayıcıda çalışan statik bir web uygulamasıdır. Uygulama, sayfa kaydırmadan adım adım ilerleyen tek bir pencereden oluşur:
 
-1. **Sınav ve öğrenciler** — sınav adı ve öğrenci listesi (Ninova'dan yapıştırın veya .txt / .xlsx / .csv yükleyin). Kayıtlı bir şablon da buradan yüklenir.
+1. **Sınav ve öğrenciler** — sınav adı ve öğrenci listesi (Ninova'dan yapıştırın veya .txt / .xlsx / .csv yükleyin). Ortalamaya göre oturma için Kepler not dökümü (.xlsx) ya da Ninova not dosyası (.xls) yüklenebilir; Ninova dosyasında ad olmadığından ortalamalar öğrenci listesiyle numaraya göre eşleştirilir. Kayıtlı bir şablon da buradan yüklenir.
 2. **Derslikler** — derslikleri seçin (seçim sırası doldurma sırasıdır), sırayı değiştirin, gerekirse kontenjanı düşürün.
 3. **Yerleşim** — plan oluşturulur. Bir koltuğa dokunup başka bir koltuğa dokunarak (dokunmatik ekranlarda da çalışır, derslikler arasında da) veya sürükle-bırak ile yer değiştirin; çift tıklayarak ya da seçim çubuğundaki **Düzenle** ile öğrenciyi düzenleyin.
 4. **İndir ve kaydet** — PDF / Excel çıktıları ve şablon (kod, bağlantı, .json).
@@ -44,7 +44,7 @@ Kod ve bağlantı sınav adını bilerek dışarıda bırakır: şablon zaten ba
 
 The `docs/` folder is a self-contained static site. The app is one window that moves through four steps, with no page scrolling:
 
-1. **Exam & students** — exam name and student list (paste from Ninova or upload .txt / .xlsx / .csv). A saved template is loaded here too.
+1. **Exam & students** — exam name and student list (paste from Ninova or upload .txt / .xlsx / .csv). For seating by average, upload a Kepler gradebook (.xlsx) or a Ninova grade file (.xls); the Ninova file has no names, so its averages are matched to the student list by ID. A saved template is loaded here too.
 2. **Classrooms** — pick rooms (pick order is fill order), reorder them, lower a room's capacity if needed.
 3. **Seating** — the plan is generated. Tap a seat and then another to swap them (works on touch screens and across rooms), or drag and drop; double-click a seat, or use **Edit** in the selection bar, to edit a student.
 4. **Download & save** — the PDF / Excel outputs and the template (code, link, .json).
